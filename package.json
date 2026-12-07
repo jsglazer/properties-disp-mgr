@@ -1,6 +1,6 @@
 {
 	"name": "properties-disp-mgr",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "Collapse the Obsidian properties panel on open, scoped by folder, regex, or a per-note frontmatter key.",
 	"main": "main.js",
 	"type": "module",

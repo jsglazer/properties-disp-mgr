@@ -1,4 +1,5 @@
 import { AbstractInputSuggest, App, PluginSettingTab, Setting, TFolder } from "obsidian";
+import { rankFolders } from "./core/folders";
 import { createRule, DEFAULT_FRONTMATTER_KEY, type Rule, type RuleType } from "./core/settings";
 import type PropertiesDisplayManager from "./main";
 
@@ -14,15 +15,11 @@ class FolderSuggest extends AbstractInputSuggest<string> {
 	}
 
 	protected getSuggestions(query: string): string[] {
-		const needle = query.trim().toLowerCase();
 		const folders: string[] = [];
 		for (const file of this.app.vault.getAllLoadedFiles()) {
-			if (!(file instanceof TFolder)) continue;
-			const path = file.isRoot() ? "/" : file.path;
-			if (path.toLowerCase().includes(needle)) folders.push(path);
-			if (folders.length >= MAX_SUGGESTIONS) break;
+			if (file instanceof TFolder) folders.push(file.isRoot() ? "/" : file.path);
 		}
-		return folders.sort((a, b) => a.localeCompare(b));
+		return rankFolders(folders, query, MAX_SUGGESTIONS);
 	}
 
 	renderSuggestion(path: string, el: HTMLElement): void {

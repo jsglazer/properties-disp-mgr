@@ -317,6 +317,21 @@ function decide(path, frontmatter, settings, compiled) {
 
 // src/settings-tab.ts
 var import_obsidian = require("obsidian");
+
+// src/core/folders.ts
+function rankFolders(paths, query, limit) {
+  const needle = query.trim().toLowerCase();
+  const matches = [];
+  for (const path of paths) {
+    const lower = path.toLowerCase();
+    if (!lower.includes(needle)) continue;
+    matches.push({ path, rank: lower === needle ? 0 : lower.startsWith(needle) ? 1 : 2 });
+  }
+  matches.sort((a, b) => a.rank - b.rank || a.path.localeCompare(b.path));
+  return matches.slice(0, limit).map((match) => match.path);
+}
+
+// src/settings-tab.ts
 var MAX_SUGGESTIONS = 50;
 var FolderSuggest = class extends import_obsidian.AbstractInputSuggest {
   constructor(app, inputEl, onPick) {
@@ -325,15 +340,11 @@ var FolderSuggest = class extends import_obsidian.AbstractInputSuggest {
     this.onPick = onPick;
   }
   getSuggestions(query) {
-    const needle = query.trim().toLowerCase();
     const folders = [];
     for (const file of this.app.vault.getAllLoadedFiles()) {
-      if (!(file instanceof import_obsidian.TFolder)) continue;
-      const path = file.isRoot() ? "/" : file.path;
-      if (path.toLowerCase().includes(needle)) folders.push(path);
-      if (folders.length >= MAX_SUGGESTIONS) break;
+      if (file instanceof import_obsidian.TFolder) folders.push(file.isRoot() ? "/" : file.path);
     }
-    return folders.sort((a, b) => a.localeCompare(b));
+    return rankFolders(folders, query, MAX_SUGGESTIONS);
   }
   renderSuggestion(path, el) {
     el.setText(path);
@@ -424,6 +435,11 @@ var PdmSettingTab = class extends import_obsidian.PluginSettingTab {
 
 // src/main.ts
 var PropertiesDisplayManager = class extends import_obsidian2.Plugin {
+  constructor() {
+    super(...arguments);
+    /** Files decided before Obsidian had indexed them → the decision made without frontmatter. */
+    this.awaitingCache = /* @__PURE__ */ new WeakMap();
+  }
   async onload() {
     this.settings = normalizeSettings(await this.loadData());
     this.compiled = compileRules(this.settings.rules);
@@ -434,6 +450,7 @@ var PropertiesDisplayManager = class extends import_obsidian2.Plugin {
       callback: () => this.applyToOpenViews()
     });
     this.register(installHooks(import_obsidian2.MarkdownView.prototype, (view) => this.applyToView(view)));
+    this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => this.recheck(file, cache)));
     this.app.workspace.onLayoutReady(() => this.applyToOpenViews());
   }
   async saveSettings() {
@@ -441,10 +458,27 @@ var PropertiesDisplayManager = class extends import_obsidian2.Plugin {
     await this.saveData(this.settings);
   }
   applyToView(view) {
-    var _a;
     if (!(view instanceof import_obsidian2.MarkdownView) || !view.file) return;
-    const frontmatter = (_a = this.app.metadataCache.getFileCache(view.file)) == null ? void 0 : _a.frontmatter;
-    applyDecision(view, decide(view.file.path, frontmatter, this.settings, this.compiled));
+    const cache = this.app.metadataCache.getFileCache(view.file);
+    const decision = decide(view.file.path, cache == null ? void 0 : cache.frontmatter, this.settings, this.compiled);
+    if (cache) this.awaitingCache.delete(view.file);
+    else this.awaitingCache.set(view.file, decision);
+    applyDecision(view, decision);
+  }
+  /**
+   * Runs once per file that loaded without a cache entry. Acts only if the
+   * frontmatter changes the decision, so a panel the user has since opened (say,
+   * to add the first property to an empty note) is not collapsed again.
+   */
+  recheck(file, cache) {
+    const earlier = this.awaitingCache.get(file);
+    if (earlier === void 0) return;
+    this.awaitingCache.delete(file);
+    const decision = decide(file.path, cache.frontmatter, this.settings, this.compiled);
+    if (decision === earlier) return;
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      if (leaf.view instanceof import_obsidian2.MarkdownView && leaf.view.file === file) applyDecision(leaf.view, decision);
+    }
   }
   applyToOpenViews() {
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
